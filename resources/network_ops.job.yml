@@ -1,7 +1,9 @@
+# Triggered job only: there is NO schedule or trigger block, so nothing runs unless you
+# start it (./run.sh healthy | incident | recover, or the Jobs UI).
 resources:
   jobs:
     network_ops_job:
-      name: telco_network_operations_demo_job
+      name: zeroops_demo_network_ops_job
       # Serverless job compute (no cluster block => serverless).
       parameters:
         - name: catalog
@@ -9,7 +11,7 @@ resources:
         - name: schema
           default: ${var.schema}
         - name: mode
-          default: healthy # switch to 'incident' to inject the controlled regression
+          default: healthy # pass mode=incident (./run.sh incident) to inject the regression
         - name: hours
           default: "24"
       tasks:
@@ -26,8 +28,8 @@ resources:
             - task_key: setup_and_load
           pipeline_task:
             pipeline_id: ${resources.pipelines.network_ops_pipeline.id}
-            # Demo dataset is tiny (~720 rows). Full-refresh each run so bronze is rebuilt
-            # from ONLY the current landing files -> healthy and incident stay distinct,
+            # Demo dataset is tiny (30 telemetry rows per hour). Full-refresh each run so bronze
+            # is rebuilt from ONLY the current landing files: healthy and incident stay distinct,
             # deterministic states (no Auto Loader carry-over between modes).
             full_refresh: true
         - task_key: validate_kpi

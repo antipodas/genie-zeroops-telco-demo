@@ -1,19 +1,25 @@
 resources:
   pipelines:
     network_ops_pipeline:
-      name: telco_network_operations_demo_pipeline
+      name: zeroops_demo_network_ops_pipeline
       catalog: ${var.catalog}
       schema: ${var.schema}
+      # Serverless pipeline compute, no cluster to size.
       serverless: true
       photon: true
       channel: CURRENT
-      development: true
+      # Triggered, never continuous: the pipeline only runs when the job calls it.
       continuous: false
       libraries:
         - glob:
             include: ../src/pipelines/network_ops/transformations/**
       configuration:
         landing_path: /Volumes/${var.catalog}/${var.schema}/landing
+      # Event log is published to UC so the RCA notebook can query expectation metrics.
+      event_log:
+        name: zeroops_demo_network_ops_event_log
+        catalog: ${var.catalog}
+        schema: ${var.schema}
       permissions:
         - level: CAN_VIEW
           group_name: users

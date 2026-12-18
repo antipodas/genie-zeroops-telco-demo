@@ -1,14 +1,20 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # ZeroOps demo, cleanup
+# MAGIC # Genie ZeroOps demo, cleanup
 # MAGIC
-# MAGIC Drops ONLY the demo schema created by this project. Reversible and scoped, # MAGIC touches nothing outside `<catalog>.<schema>`. The DAB resources (pipeline, job,
-# MAGIC dashboard) are removed separately with `databricks bundle destroy`.
+# MAGIC Drops the demo schema `<catalog>.<schema>`, and ONLY if it carries the demo marker
+# MAGIC comment that `00_setup_and_load.py` sets when it creates the schema. A schema that
+# MAGIC exists without that marker is never dropped. Nothing outside `<catalog>.<schema>`
+# MAGIC is touched, and the catalog itself is never dropped.
+# MAGIC
+# MAGIC This drop is permanent (tables, the landing volume and the event log go with it).
+# MAGIC The pipeline and job are removed separately with `./run.sh destroy`
+# MAGIC (`databricks bundle destroy`).
 
 # COMMAND ----------
 
-dbutils.widgets.text("catalog", "viewo")
-dbutils.widgets.text("schema", "telco_network_operations_demo")
+dbutils.widgets.text("catalog", "main")
+dbutils.widgets.text("schema", "zeroops_demo")
 dbutils.widgets.dropdown("confirm", "no", ["no", "yes"])
 
 catalog = dbutils.widgets.get("catalog")
@@ -16,6 +22,7 @@ schema = dbutils.widgets.get("schema")
 confirm = dbutils.widgets.get("confirm")
 
 full_schema = f"`{catalog}`.`{schema}`"
+DEMO_MARKER = "Genie ZeroOps demo"
 
 if confirm != "yes":
     raise Exception(
@@ -24,7 +31,21 @@ if confirm != "yes":
 
 # COMMAND ----------
 
+# Ownership check: only drop a schema that this demo created (marker comment present).
+if not spark.catalog.databaseExists(f"{catalog}.{schema}"):
+    print(f"{full_schema} does not exist. Nothing to drop.")
+    dbutils.notebook.exit("nothing to drop")
+
+comment_rows = spark.sql(f"DESCRIBE SCHEMA EXTENDED {full_schema}").collect()
+comment = next((r.info_value for r in comment_rows if r.info_name == "Comment"), "") or ""
+if DEMO_MARKER not in comment:
+    raise Exception(
+        f"Refusing to drop {full_schema}: it does not carry the demo marker comment "
+        f"('{DEMO_MARKER}'), so this demo did not create it."
+    )
+
+# COMMAND ----------
+
 print(f"Dropping demo schema {full_schema} (CASCADE) ...")
-spark.sql(f"DROP SCHEMA IF EXISTS {full_schema} CASCADE")
-print("Done. Run `databricks bundle destroy -t zeroops_demo --profile DEFAULT` "
-      "to remove the pipeline/job/dashboard.")
+spark.sql(f"DROP SCHEMA {full_schema} CASCADE")
+print(f"Dropped {full_schema}. To remove the pipeline and job, run: ./run.sh destroy")

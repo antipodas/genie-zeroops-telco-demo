@@ -9,8 +9,8 @@
 
 # COMMAND ----------
 
-dbutils.widgets.text("catalog", "viewo")
-dbutils.widgets.text("schema", "telco_network_operations_demo")
+dbutils.widgets.text("catalog", "main")
+dbutils.widgets.text("schema", "zeroops_demo")
 catalog = dbutils.widgets.get("catalog")
 schema = dbutils.widgets.get("schema")
 kpi = f"`{catalog}`.`{schema}`.gold_network_availability_kpi"

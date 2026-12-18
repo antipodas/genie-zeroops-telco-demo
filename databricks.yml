@@ -1,19 +1,22 @@
 # Databricks Asset Bundle for the Genie ZeroOps demo.
 # 100% synthetic Viewo Telecom-style telco network-operations scenario.
-# Deploy with: databricks bundle deploy -t zeroops_demo --profile DEFAULT
+#
+# Deploy with (the profile is read from your CLI config, see README section 4):
+#   export DATABRICKS_CONFIG_PROFILE=<your-profile>
+#   databricks bundle deploy -t zeroops_demo
+#
+# The workspace host is NOT set here. The CLI takes it from the profile, so this file
+# contains no workspace-specific values.
 bundle:
-  name: viewo_zeroops_demo
+  name: zeroops_demo
 
 variables:
   catalog:
-    description: Unity Catalog to hold the demo schema.
-    default: viewo
+    description: Unity Catalog that holds the demo schema. Must exist and allow CREATE SCHEMA.
+    default: main
   schema:
     description: Demo schema (clearly named, isolated from other assets).
-    default: telco_network_operations_demo
-  warehouse_id:
-    description: SQL warehouse for the KPI dashboard.
-    default: "<serverless-warehouse-id>" # a serverless SQL warehouse
+    default: zeroops_demo
 
 include:
   - resources/*.yml
@@ -22,7 +25,7 @@ targets:
   zeroops_demo:
     mode: development
     default: true
+    # Development mode prefixes deployed job and pipeline names with "[dev <user>]".
+    # Deploys under /Workspace/Users/<you>/.bundle/zeroops_demo/zeroops_demo/...
     workspace:
-      host: https://<your-workspace-host>
-      # Deploys under /Workspace/Users/<you>/.bundle/viewo_zeroops_demo/...
       root_path: ~/.bundle/${bundle.name}/${bundle.target}

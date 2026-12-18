@@ -6,15 +6,15 @@
 # MAGIC cell-site telemetry. 100% synthetic; no real Viewo Telecom data.
 # MAGIC
 # MAGIC Parameters (job/notebook widgets):
-# MAGIC - `catalog` (default `viewo`)
-# MAGIC - `schema`  (default `telco_network_operations_demo`)
+# MAGIC - `catalog` (default `main`)
+# MAGIC - `schema`  (default `zeroops_demo`)
 # MAGIC - `mode`    (`healthy` | `incident`), which telemetry to land
 # MAGIC - `hours`   (default `24`)
 
 # COMMAND ----------
 
-dbutils.widgets.text("catalog", "viewo")
-dbutils.widgets.text("schema", "telco_network_operations_demo")
+dbutils.widgets.text("catalog", "main")
+dbutils.widgets.text("schema", "zeroops_demo")
 dbutils.widgets.dropdown("mode", "healthy", ["healthy", "incident"])
 dbutils.widgets.text("hours", "24")
 # When 'yes' (default), clear the landing zone first so each mode is a clean, distinct

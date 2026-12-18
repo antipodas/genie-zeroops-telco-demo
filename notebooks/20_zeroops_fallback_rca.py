@@ -23,11 +23,12 @@
 
 # COMMAND ----------
 
-dbutils.widgets.text("catalog", "viewo")
-dbutils.widgets.text("schema", "telco_network_operations_demo")
+dbutils.widgets.text("catalog", "main")
+dbutils.widgets.text("schema", "zeroops_demo")
 catalog = dbutils.widgets.get("catalog")
 schema = dbutils.widgets.get("schema")
 fq = lambda t: f"`{catalog}`.`{schema}`.{t}"
+evidence = {"catalog": catalog, "schema": schema}  # returned via dbutils.notebook.exit at the end
 print(f"Investigating {catalog}.{schema}  |  MODE: SIMULATION (not live ZeroOps)")
 
 # COMMAND ----------
@@ -44,6 +45,7 @@ kpi = spark.table(fq("gold_network_availability_kpi"))
 total = kpi.count()
 null_latency = kpi.filter(F.col("avg_latency_ms").isNull()).count()
 print(f"[DETECT] KPI rows={total}, NULL avg_latency_ms={null_latency}")
+evidence.update(kpi_rows=total, kpi_null_latency_rows=null_latency)
 if total == 0:
     # Observed incident behaviour: 100% of rows dropped by the silver valid_latency
     # expectation -> silver empty -> gold empty -> validate_kpi fails on the empty branch:
@@ -67,6 +69,8 @@ else:
 # Real bronze schema, show the smoking gun (renamed/retyped column).
 bronze_cols = {f.name: f.dataType.simpleString() for f in spark.table(fq("bronze_cell_telemetry")).schema}
 print("[RCA] bronze columns:", bronze_cols)
+evidence["bronze_has_latency_ms"] = "latency_ms" in bronze_cols
+evidence["bronze_has_string_latency"] = "latency" in bronze_cols
 has_latency_ms = "latency_ms" in bronze_cols
 has_latency_str = bronze_cols.get("latency", None)
 print(f"[RCA] numeric latency_ms present? {has_latency_ms}")
@@ -78,15 +82,16 @@ if not has_latency_ms and has_latency_str:
 # COMMAND ----------
 
 # Real Lakeflow event log: expectation pass/fail metrics for the pipeline.
-# (The event log is queryable via the pipeline's event_log table under the same schema.)
+# (The pipeline publishes its event log to zeroops_demo_network_ops_event_log in the demo schema.)
 try:
     ev = spark.sql(f"""
       SELECT timestamp, details:flow_progress:data_quality:expectations AS expectations
-      FROM {fq('event_log')}
+      FROM {fq('zeroops_demo_network_ops_event_log')}
       WHERE event_type = 'flow_progress'
         AND details:flow_progress:data_quality IS NOT NULL
       ORDER BY timestamp DESC LIMIT 5
     """)
+    evidence["event_log_flow_progress_events_with_dq"] = ev.count()
     display(ev)
 except Exception as e:
     print(f"[RCA] event_log not directly queryable here ({e}). "
@@ -109,7 +114,14 @@ try:
       ORDER BY 1
     """)
     display(lineage)
-    print("[IMPACT] Downstream assets above are affected by the latency regression.")
+    n_lineage = lineage.count()
+    evidence["lineage_downstream_assets"] = n_lineage
+    if n_lineage:
+        print("[IMPACT] Downstream assets above are affected by the latency regression.")
+    else:
+        print("[IMPACT] Lineage has no rows yet (system tables can lag a few minutes). "
+              "Documented blast radius: silver_cell_telemetry -> gold_network_availability_kpi "
+              "-> NOC KPI dashboard. See Catalog Explorer 'Lineage' tab.")
 except Exception as e:
     print(f"[IMPACT] system.access.table_lineage not readable here ({e}).")
     print("[IMPACT] Documented blast radius: silver_cell_telemetry -> "
@@ -167,6 +179,7 @@ n = recovered.count()
 non_null = recovered.filter(F.col("latency_ms").isNotNull()).count()
 print(f"[VALIDATE] sandbox rows={n}, non-null latency after fix={non_null} "
       f"({100*non_null/max(n,1):.0f}%)  -> fix recovers latency on real prod data (sandbox).")
+evidence.update(sandbox_rows=n, sandbox_non_null_latency_after_fix=non_null)
 display(recovered.summary("count", "mean", "min", "max"))
 
 # COMMAND ----------
@@ -185,3 +198,10 @@ print("[VALIDATE] sandbox copy dropped.")
 # MAGIC
 # MAGIC > Boundary respected: this notebook proposed and validated a fix but did **not** change
 # MAGIC > the production silver/gold tables or the pipeline code.
+
+# COMMAND ----------
+
+import json
+evidence["mode"] = "SIMULATION of the documented ZeroOps workflow over real signals (not live ZeroOps)"
+print("[SUMMARY]", json.dumps(evidence))
+dbutils.notebook.exit(json.dumps(evidence))
