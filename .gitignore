@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Generated data (the bundle writes to the volume, not to the repo)
+data/*
+!data/.gitkeep
+*.parquet
+
+# Databricks bundle and CLI state
+.databricks/
+.bundle/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.tfstate
+*.tfstate.backup
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/

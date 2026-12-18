@@ -1,0 +1,43 @@
+resources:
+  jobs:
+    network_ops_job:
+      name: telco_network_operations_demo_job
+      # Serverless job compute (no cluster block => serverless).
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: schema
+          default: ${var.schema}
+        - name: mode
+          default: healthy # switch to 'incident' to inject the controlled regression
+        - name: hours
+          default: "24"
+      tasks:
+        - task_key: setup_and_load
+          notebook_task:
+            notebook_path: ../notebooks/00_setup_and_load.py
+            base_parameters:
+              catalog: "{{job.parameters.catalog}}"
+              schema: "{{job.parameters.schema}}"
+              mode: "{{job.parameters.mode}}"
+              hours: "{{job.parameters.hours}}"
+        - task_key: run_pipeline
+          depends_on:
+            - task_key: setup_and_load
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.network_ops_pipeline.id}
+            # Demo dataset is tiny (~720 rows). Full-refresh each run so bronze is rebuilt
+            # from ONLY the current landing files -> healthy and incident stay distinct,
+            # deterministic states (no Auto Loader carry-over between modes).
+            full_refresh: true
+        - task_key: validate_kpi
+          depends_on:
+            - task_key: run_pipeline
+          notebook_task:
+            notebook_path: ../notebooks/10_validate_kpi.py
+            base_parameters:
+              catalog: "{{job.parameters.catalog}}"
+              schema: "{{job.parameters.schema}}"
+      permissions:
+        - level: CAN_VIEW
+          group_name: users

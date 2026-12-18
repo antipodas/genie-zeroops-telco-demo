@@ -1,0 +1,19 @@
+resources:
+  pipelines:
+    network_ops_pipeline:
+      name: telco_network_operations_demo_pipeline
+      catalog: ${var.catalog}
+      schema: ${var.schema}
+      serverless: true
+      photon: true
+      channel: CURRENT
+      development: true
+      continuous: false
+      libraries:
+        - glob:
+            include: ../src/pipelines/network_ops/transformations/**
+      configuration:
+        landing_path: /Volumes/${var.catalog}/${var.schema}/landing
+      permissions:
+        - level: CAN_VIEW
+          group_name: users
