@@ -37,7 +37,8 @@ if not spark.catalog.databaseExists(f"{catalog}.{schema}"):
     dbutils.notebook.exit("nothing to drop")
 
 comment_rows = spark.sql(f"DESCRIBE SCHEMA EXTENDED {full_schema}").collect()
-comment = next((r.info_value for r in comment_rows if r.info_name == "Comment"), "") or ""
+# DESCRIBE SCHEMA EXTENDED returns (item, value) pairs; read them positionally.
+comment = next((str(r[1]) for r in comment_rows if str(r[0]) == "Comment"), "") or ""
 if DEMO_MARKER not in comment:
     raise Exception(
         f"Refusing to drop {full_schema}: it does not carry the demo marker comment "

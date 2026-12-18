@@ -109,8 +109,9 @@ try:
     lineage = spark.sql(f"""
       SELECT DISTINCT target_table_full_name AS downstream_asset, entity_type
       FROM system.access.table_lineage
-      WHERE source_table_full_name = '{catalog}.{schema}.silver_cell_telemetry'
-         OR source_table_full_name = '{catalog}.{schema}.gold_network_availability_kpi'
+      WHERE (source_table_full_name = '{catalog}.{schema}.silver_cell_telemetry'
+         OR source_table_full_name = '{catalog}.{schema}.gold_network_availability_kpi')
+        AND target_table_full_name IS NOT NULL
       ORDER BY 1
     """)
     display(lineage)
