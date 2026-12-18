@@ -12,7 +12,8 @@ fictional operator, and the demo does not reflect any real network, subscriber o
 > does not call the product. It builds the assets ZeroOps works with (jobs, pipelines, Unity
 > Catalog tables, lineage, Lakeflow event logs and data-quality expectations), then runs a
 > **fallback RCA walkthrough** whose steps are labelled as a simulation of the documented
-> workflow. Nothing in the demo is presented as live ZeroOps output.
+> workflow. Nothing in the demo is presented as live ZeroOps output. The demo creates no
+> Genie space.
 
 ---
 
@@ -33,20 +34,21 @@ and recovers the pipeline, with a human approval step in the loop.
 
 ## 2. Prerequisites
 
-- Databricks CLI v1.14.1 or later (`databricks --version`)
-- A configured CLI profile (`databricks auth profiles` should show it as valid). This
-  demo uses the profile `DEFAULT`.
-- Unity Catalog access to a catalog you can create a schema in (the default is `viewo`,
-  change it with the `catalog` variable in `databricks.yml`)
-- A serverless SQL warehouse, set as `warehouse_id` in `databricks.yml`
-- Permission to create a schema, a volume, a Lakeflow pipeline and a job
+| Requirement | Notes |
+|---|---|
+| Databricks CLI | Verified with **v1.20.0** (`databricks --version`). Use a recent v1.x release; older CLIs may not support `bundle run --params`. |
+| A CLI profile for your workspace | Created in step 4.1. `databricks auth profiles` must show it as valid. |
+| Serverless compute | Serverless jobs and Lakeflow pipelines must be enabled in the workspace. No cluster sizing is needed. |
+| Unity Catalog | A catalog where you can `CREATE SCHEMA` and `CREATE VOLUME`. The default is `main`. Set another with `BUNDLE_VAR_catalog`. |
+| Permissions | Create jobs and pipelines, and read the job and pipeline you deploy. |
+| Optional | A SQL warehouse, only if you want to run `sql/kpi_dashboard_queries.sql` in the SQL editor. The job itself does not use one. System-table lineage (`system.access.table_lineage`) is optional, see troubleshooting. |
 
 ## 3. Architecture
 
 ```
-generate_synthetic_telemetry.py ─┐
+src/generate_synthetic_telemetry.py   (also vendored in 00_setup_and_load.py)
                                  ▼
-        /Volumes/<catalog>/<schema>/landing   (JSON, Auto Loader)
+        /Volumes/<catalog>/zeroops_demo/landing   (JSON, Auto Loader)
                                  ▼
   bronze_cell_telemetry    schema-flexible, rescued columns
                                  ▼
@@ -57,107 +59,215 @@ generate_synthetic_telemetry.py ─┐
   validate_kpi task        fails on the incident  + NOC dashboard queries
 ```
 
-- **Lakeflow Declarative Pipeline** `telco_network_operations_demo_pipeline`: bronze, silver
-  and gold. Data-quality expectations sit on the silver layer, so bad rows are visible in
-  the pipeline's data-quality tab and in its event log.
-- **Lakeflow Job** `telco_network_operations_demo_job`: load the landing files, run the
-  pipeline with a full refresh, then run a KPI validation gate that fails the run when the
-  gold table is empty.
-- **Unity Catalog**: everything lives in one isolated schema, so lineage and the RCA
-  notebook can read the real assets.
-- **Serverless compute** for the pipeline, the job and the SQL warehouse, so there is no
-  cluster to size.
+- **Lakeflow Declarative Pipeline** `zeroops_demo_network_ops_pipeline`: bronze, silver
+  and gold, triggered (not continuous). Data-quality expectations sit on the silver layer,
+  so bad rows are visible in the pipeline's data-quality tab and in its event log, which is
+  published to `zeroops_demo_network_ops_event_log` in the demo schema.
+- **Lakeflow Job** `zeroops_demo_network_ops_job`: load the landing files, run the pipeline
+  with a full refresh, then run a KPI validation gate that fails the run when the gold table
+  is empty or has NULL latency. The job has **no schedule and no trigger**: it runs only when
+  you start it.
+- **Unity Catalog**: everything lives in one isolated schema, `<catalog>.zeroops_demo`, so
+  lineage and the RCA notebook read the real assets.
+- **Serverless compute** for the pipeline, the job and the notebooks.
 
 ## 4. Deploy
 
-Set `warehouse_id` in `databricks.yml` to your serverless warehouse ID (or pass it with
-`--var warehouse_id=...`), then:
+### 4.1 Configure the CLI profile
+
+Use any profile for your workspace. Do not use a profile that points at a different
+workspace than the one you want to deploy to.
 
 ```bash
-databricks bundle validate -t zeroops_demo --profile DEFAULT
-databricks bundle deploy   -t zeroops_demo --profile DEFAULT
+databricks auth login --host https://<your-workspace-host> --profile <your-profile>
+export DATABRICKS_CONFIG_PROFILE=<your-profile>
+databricks current-user me            # must print your user, not an error
 ```
 
-Or use the wrapper, which runs the same commands:
+`databricks.yml` contains no workspace host. The CLI takes it from your profile, so the same
+bundle deploys to any workspace.
+
+### 4.2 Choose the catalog (optional)
+
+The bundle deploys into `<catalog>.zeroops_demo`. The default catalog is `main`. If you
+cannot create a schema there, point the bundle at a catalog you own:
+
+```bash
+export BUNDLE_VAR_catalog=<your-catalog>
+```
+
+The catalog must already exist. The bundle creates only the schema, the volume and the
+pipeline and job.
+
+### 4.3 Validate and deploy
 
 ```bash
 ./run.sh deploy
 ```
 
+This runs `databricks bundle validate --strict` and then `databricks bundle deploy` for the
+`zeroops_demo` target. Expected output ends with `Validation OK!` and a `Resources: ... created`
+line. The deployed files land in `~/.bundle/zeroops_demo/zeroops_demo` in your workspace.
+
+Because the target uses `mode: development`, deployed job and pipeline names carry a
+`[dev <your-user>]` prefix, for example `[dev jane_doe] zeroops_demo_network_ops_job`.
+This is expected.
+
 ## 5. Run it
 
-**Healthy baseline:**
+Run the steps in this order. Each `./run.sh` command starts the job and waits for it to finish.
+
+**Step 1, healthy baseline:**
 
 ```bash
 ./run.sh healthy
 ```
 
-**Inject the controlled incident** (deterministic and reversible). The `validate_kpi` task
-fails and points at the upstream latency schema change:
+Expected: the job ends `TERMINATED SUCCESS` (about 2.5 minutes).
+
+**Step 2, inject the controlled incident** (deterministic and reversible):
 
 ```bash
 ./run.sh incident
 ```
 
-**Walk through the RCA:** open `notebooks/20_zeroops_fallback_rca.py` in the deployed bundle
-and run it. It reads the real signals (job runs, the pipeline event log, lineage and
-expectation results) and narrates the documented ZeroOps steps as a simulation.
+Expected: the job ends `FAILED`. `setup_and_load` and `run_pipeline` succeed, and `validate_kpi`
+fails with this message (the wrapper exits 0 on purpose, so read the task output):
 
-**Recover:**
+```
+VALIDATION FAILED: gold_network_availability_kpi is empty, no telemetry survived the silver data quality expectations.
+```
+
+**Step 3, walk through the RCA:** open the notebook in the deployed bundle:
+
+```
+/Workspace/Users/<you>/.bundle/zeroops_demo/zeroops_demo/files/notebooks/20_zeroops_fallback_rca
+```
+
+Set the `catalog` widget to your catalog (default `main`) and `schema` to `zeroops_demo`, then
+run all cells while the workspace is still in the incident state (step 2). It reads real
+signals (the gold KPI, the bronze schema, the pipeline event log, UC lineage and a sandbox
+dry-run of the proposed fix) and narrates the documented ZeroOps steps as a simulation. The last
+cell prints a JSON summary. In the incident state it looks like this (abridged):
+
+```json
+{"kpi_rows": 0, "bronze_has_latency_ms": false, "bronze_has_string_latency": true,
+ "event_log_flow_progress_events_with_dq": 5, "lineage_downstream_assets": 0,
+ "sandbox_rows": 720, "sandbox_non_null_latency_after_fix": 607}
+```
+
+The notebook never changes the production silver or gold tables, and it does not apply the fix.
+Lineage can be empty for a few minutes after the first run (see troubleshooting).
+
+**Step 4, recover:**
 
 ```bash
 ./run.sh recover
 ```
 
+Expected: `TERMINATED SUCCESS` again, and the gold table is back to 120 rows.
+
 ## 6. What "working" looks like
 
-- **Healthy:** `gold_network_availability_kpi` has 120 rows (5 regions × 24 hours), about
-  99.5% availability, latency around 31 ms and 144 sites per region. The job succeeds.
-- **Incident:** the silver `valid_latency` expectation drops every row, because `latency_ms`
-  no longer exists upstream. The silver-to-gold step is empty, and `validate_kpi` fails with
-  `VALIDATION FAILED: gold_network_availability_kpi is empty: no telemetry survived the
-  silver data quality expectations.`
-- **Recovery:** the healthy run restores the baseline KPI, and the job succeeds again.
+Verified on an Azure Databricks workspace with serverless compute, CLI v1.20.0, default
+settings (`mode=healthy`, `hours=24`, the generator's fixed seed).
 
-Numbers come from the synthetic generator with a fixed seed, so they should match on every run.
+| Check | Healthy (after step 1 or 4) | Incident (after step 2) |
+|---|---|---|
+| Job run | `SUCCESS`, about 2.5 min | `FAILED` at `validate_kpi`, about 2.7 min |
+| `bronze_cell_telemetry` rows | 720 | 720, with a string `latency` column and no `latency_ms` |
+| `silver_cell_telemetry` rows | 720 | 0 (every row fails `valid_latency`) |
+| `gold_network_availability_kpi` rows | **120** (5 regions × 24 hours) | **0** |
+| Average availability | 99.5% | n/a (no rows) |
+| Average latency | about 31.8 ms | n/a (no rows) |
+| Sites per region per hour | 6 | n/a (no rows) |
+| Pipeline state | `COMPLETED` (triggered, not continuous) | `COMPLETED`, all silver rows dropped |
 
-## 7. Clean up
+Check the row counts in the SQL editor, replacing the catalog if you changed it:
 
-Cleanup is scoped to the demo schema and the bundle's own resources:
+```sql
+SELECT count(*) AS gold_rows FROM `main`.`zeroops_demo`.gold_network_availability_kpi;
+```
+
+The RCA notebook, run in the incident state, reports `kpi_rows: 0` and
+`bronze_has_latency_ms: false`, and its sandbox dry-run recovers latency for 607 of 720 rows
+(84%). The 16% that stay NULL are the generator's deliberate 15% null rate on the incident feed.
+
+The numbers come from the synthetic generator with a fixed seed, so they match on every run.
+
+## 7. Run time and cost
+
+| Step | Observed |
+|---|---|
+| Deploy (`./run.sh deploy`) | Not separately timed; a short CLI step. |
+| Healthy run | 2.5 min (three runs) |
+| Incident run | 2.7 min |
+| RCA notebook | about 1 min (serverless notebook) |
+| First run in a fresh workspace | Can be slower while serverless compute starts. |
+
+**Cost.** The job moves about 720 rows, so the cost is the serverless job and pipeline
+compute for roughly three minutes per run, plus the RCA notebook run, plus negligible storage
+for the schema and volume. The demo does not use a SQL warehouse or a provisioned endpoint, and
+no schedule runs in the background. To see the actual DBUs, query `system.billing.usage` filtered
+by the job's `job_id` or the pipeline's `dlt_pipeline_id`. Billing rows can lag by hours.
+
+## 8. Clean up
+
+Clean up in this order. The cleanup notebook drops the schema, and it refuses to drop any schema
+that this demo did not create (the schema must carry the marker comment that `00_setup_and_load`
+sets).
+
+1. Open `notebooks/99_cleanup.py` in the deployed bundle (same path as step 3, with `99_cleanup`)
+   and set `catalog` and `schema` to the values you used. Set `confirm` to `yes` and run it. This
+   **permanently** drops the schema, including its tables, the landing volume and the event log.
+   The catalog itself is never dropped.
+2. Remove the pipeline, the job and the deployed bundle files:
 
 ```bash
-# 1. Run notebooks/99_cleanup.py with confirm=yes to drop the demo schema, then:
 ./run.sh destroy
 ```
 
-## 8. Repository layout
+`./run.sh destroy` uses `databricks bundle destroy --auto-approve`. It removes only the
+resources declared in this bundle.
+
+## 9. Repository layout
 
 ```
 run.sh                                 wrapper: deploy | healthy | incident | recover | destroy
-databricks.yml                         bundle definition (target: zeroops_demo)
-resources/*.yml                        pipeline and job definitions
+databricks.yml                         bundle definition (target: zeroops_demo, no workspace host)
+resources/*.yml                        pipeline and job definitions (job has no schedule)
 src/generate_synthetic_telemetry.py    deterministic synthetic data generator
 src/pipelines/network_ops/             bronze, silver and gold transformations
 notebooks/00_setup_and_load.py         schema, volume, and landing of synthetic data
 notebooks/10_validate_kpi.py           KPI validation gate (fails on the incident)
 notebooks/20_zeroops_fallback_rca.py   RCA walkthrough (simulation of the documented workflow)
-notebooks/99_cleanup.py                scoped cleanup
-sql/kpi_dashboard_queries.sql          NOC dashboard queries
+notebooks/99_cleanup.py                scoped cleanup (drops only the marked demo schema)
+sql/kpi_dashboard_queries.sql          NOC dashboard queries (replace :catalog and :schema)
 tests/test_generator.py                unit tests (deterministic output, incident shape)
 docs/                                  technical explanation and known limitations
 ```
 
-## 9. Troubleshooting
+Run the unit tests locally with `python3 -m pytest tests -q` (or `python3 tests/test_generator.py`).
+
+## 10. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `bundle run` times out in the CLI | Serverless cold start. Run it again, or follow the run URL the CLI prints. |
-| The pipeline cannot find data | Run `00_setup_and_load.py` first, so the JSON lands in the volume. |
-| `event_log` is not queryable in the RCA notebook | Use the pipeline's Data quality tab. The notebook falls back to it. |
-| The lineage system table is empty | Lineage can lag by a few minutes. Use the Lineage tab in Catalog Explorer. |
-| Permission denied on the schema or volume | Check your Unity Catalog privileges on the catalog, or change the `catalog` variable. |
+| `DATABRICKS_CONFIG_PROFILE: Set DATABRICKS_CONFIG_PROFILE` from `run.sh` | Run `export DATABRICKS_CONFIG_PROFILE=<your-profile>` first (step 4.1). |
+| `cannot resolve bundle auth configuration: the host in the profile ... doesn't match` | A `workspace.host` was added to `databricks.yml`. Remove it and let the profile supply the host. |
+| `Catalog '<name>' does not exist` or permission denied on `CREATE SCHEMA` | Use a catalog you can write to: `export BUNDLE_VAR_catalog=<your-catalog>`, or ask an admin for `CREATE SCHEMA` and `CREATE VOLUME` on the catalog. |
+| `./run.sh incident` exits non-zero | Expected. The `validate_kpi` gate fails by design. Read the task output for `VALIDATION FAILED`. |
+| The job run shows `FAILED` after `./run.sh healthy` | Open the run URL the CLI prints. Check that serverless jobs and pipelines are enabled, and that the catalog exists. Then run `./run.sh healthy` again. |
+| The CLI output stops streaming during a run | Serverless compute can take a while to start. Follow the run URL the CLI prints, or run the command again. |
+| `bundle run` cannot find the job | The job name carries the `[dev <user>]` prefix. Search Workflows for `zeroops_demo_network_ops_job`. |
+| The pipeline cannot find data | Run `setup_and_load` first, which `./run.sh healthy` and `./run.sh incident` do for you. Check that the volume `<catalog>.zeroops_demo.landing` has JSON files. |
+| `event_log` is not queryable in the RCA notebook | The notebook falls back to the pipeline's Data quality tab. The event log only exists after the pipeline has run at least once. |
+| The lineage system table is empty | Lineage can lag by a few minutes after the first run. Re-run the RCA notebook later, or use the Lineage tab in Catalog Explorer. |
+| `Refusing to drop ...: it does not carry the demo marker comment` | The schema was not created by this demo, so the cleanup notebook leaves it alone. Drop it yourself if you are sure it is yours. |
+| The queries in `sql/kpi_dashboard_queries.sql` fail | Replace `:catalog` and `:schema` with your catalog and `zeroops_demo` before running them. |
+| `bundle destroy` reports a missing resource | The pipeline or job was already removed. Run `./run.sh destroy` again or delete the workspace folder `~/.bundle/zeroops_demo/zeroops_demo` by hand. |
 
-## 10. More detail
+## 11. More detail
 
 - [`docs/technical_explanation.md`](docs/technical_explanation.md): the product workflow, the
   demo's architecture, and what is and is not verified.
