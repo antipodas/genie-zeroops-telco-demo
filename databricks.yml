@@ -12,8 +12,8 @@ bundle:
 
 variables:
   catalog:
-    description: Unity Catalog that holds the demo schema. Must exist and allow CREATE SCHEMA.
-    default: main
+    description: Unity Catalog that holds the demo schema. Must exist and allow CREATE SCHEMA. Create a dedicated one (for example zeroops_demo) instead of using main.
+    default: zeroops_demo
   schema:
     description: Demo schema (clearly named, isolated from other assets).
     default: zeroops_demo

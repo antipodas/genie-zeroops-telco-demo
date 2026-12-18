@@ -39,7 +39,7 @@ and recovers the pipeline, with a human approval step in the loop.
 | Databricks CLI | Verified with **v1.20.0** (`databricks --version`). Use a recent v1.x release; older CLIs may not support `bundle run --params`. |
 | A CLI profile for your workspace | Created in step 4.1. `databricks auth profiles` must show it as valid. |
 | Serverless compute | Serverless jobs and Lakeflow pipelines must be enabled in the workspace. No cluster sizing is needed. |
-| Unity Catalog | A catalog where you can `CREATE SCHEMA` and `CREATE VOLUME`. The default is `main`. Set another with `BUNDLE_VAR_catalog`. |
+| Unity Catalog | A dedicated catalog (for example `zeroops_demo`) where you can `CREATE SCHEMA` and `CREATE VOLUME`. The default is `zeroops_demo`. Set another with `BUNDLE_VAR_catalog`. The demo does not write to `main`. |
 | Permissions | Create jobs and pipelines, and read the job and pipeline you deploy. |
 | Optional | A SQL warehouse, only if you want to run `sql/kpi_dashboard_queries.sql` in the SQL editor. The job itself does not use one. System-table lineage (`system.access.table_lineage`) is optional, see troubleshooting. |
 
@@ -89,8 +89,9 @@ bundle deploys to any workspace.
 
 ### 4.2 Choose the catalog (optional)
 
-The bundle deploys into `<catalog>.zeroops_demo`. The default catalog is `main`. If you
-cannot create a schema there, point the bundle at a catalog you own:
+The bundle deploys into `<catalog>.zeroops_demo`. The default catalog is `zeroops_demo`, so
+create it first (`CREATE CATALOG zeroops_demo`, or in Catalog Explorer). If you prefer another
+name, point the bundle at a catalog you own:
 
 ```bash
 export BUNDLE_VAR_catalog=<your-catalog>
@@ -144,7 +145,7 @@ VALIDATION FAILED: gold_network_availability_kpi is empty, no telemetry survived
 /Workspace/Users/<you>/.bundle/zeroops_demo/zeroops_demo/files/notebooks/20_zeroops_fallback_rca
 ```
 
-Set the `catalog` widget to your catalog (default `main`) and `schema` to `zeroops_demo`, then
+Set the `catalog` widget to your catalog (default `zeroops_demo`) and `schema` to `zeroops_demo`, then
 run all cells while the workspace is still in the incident state (step 2). It reads real
 signals (the gold KPI, the bronze schema, the pipeline event log, UC lineage and a sandbox
 dry-run of the proposed fix) and narrates the documented ZeroOps steps as a simulation. The last
@@ -186,7 +187,7 @@ settings (`mode=healthy`, `hours=24`, the generator's fixed seed).
 Check the row counts in the SQL editor, replacing the catalog if you changed it:
 
 ```sql
-SELECT count(*) AS gold_rows FROM `main`.`zeroops_demo`.gold_network_availability_kpi;
+SELECT count(*) AS gold_rows FROM `zeroops_demo`.`zeroops_demo`.gold_network_availability_kpi;
 ```
 
 The RCA notebook, run in the incident state, reports `kpi_rows: 0`,
