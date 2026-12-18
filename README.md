@@ -131,7 +131,7 @@ Expected: the job ends `TERMINATED SUCCESS` (about 2.5 minutes).
 ./run.sh incident
 ```
 
-Expected: the job ends `FAILED`. `setup_and_load` and `run_pipeline` succeed, and `validate_kpi`
+Expected: the job ends with result `FAILED` (life-cycle `INTERNAL_ERROR`). `setup_and_load` and `run_pipeline` succeed, and `validate_kpi`
 fails with this message (the wrapper exits 0 on purpose, so read the task output):
 
 ```
@@ -152,7 +152,7 @@ cell prints a JSON summary. In the incident state it looks like this (abridged):
 
 ```json
 {"kpi_rows": 0, "bronze_has_latency_ms": false, "bronze_has_string_latency": true,
- "event_log_flow_progress_events_with_dq": 5, "lineage_downstream_assets": 0,
+ "event_log_flow_progress_events_with_dq": 5, "lineage_downstream_assets": 1,
  "sandbox_rows": 720, "sandbox_non_null_latency_after_fix": 607}
 ```
 
@@ -174,14 +174,14 @@ settings (`mode=healthy`, `hours=24`, the generator's fixed seed).
 
 | Check | Healthy (after step 1 or 4) | Incident (after step 2) |
 |---|---|---|
-| Job run | `SUCCESS`, about 2.5 min | `FAILED` at `validate_kpi`, about 2.7 min |
+| Job run | `TERMINATED SUCCESS`, about 2.5 min | Result `FAILED` at `validate_kpi`, about 2.7 min |
 | `bronze_cell_telemetry` rows | 720 | 720, with a string `latency` column and no `latency_ms` |
 | `silver_cell_telemetry` rows | 720 | 0 (every row fails `valid_latency`) |
 | `gold_network_availability_kpi` rows | **120** (5 regions × 24 hours) | **0** |
 | Average availability | 99.5% | n/a (no rows) |
 | Average latency | about 31.8 ms | n/a (no rows) |
 | Sites per region per hour | 6 | n/a (no rows) |
-| Pipeline state | `COMPLETED` (triggered, not continuous) | `COMPLETED`, all silver rows dropped |
+| Pipeline update | `COMPLETED` (triggered, `continuous: false`) | `COMPLETED`, all silver rows dropped by `valid_latency` |
 
 Check the row counts in the SQL editor, replacing the catalog if you changed it:
 
@@ -189,9 +189,9 @@ Check the row counts in the SQL editor, replacing the catalog if you changed it:
 SELECT count(*) AS gold_rows FROM `main`.`zeroops_demo`.gold_network_availability_kpi;
 ```
 
-The RCA notebook, run in the incident state, reports `kpi_rows: 0` and
-`bronze_has_latency_ms: false`, and its sandbox dry-run recovers latency for 607 of 720 rows
-(84%). The 16% that stay NULL are the generator's deliberate 15% null rate on the incident feed.
+The RCA notebook, run in the incident state, reports `kpi_rows: 0`,
+`bronze_has_latency_ms: false` and one downstream asset in lineage (the gold table). Its sandbox
+dry-run recovers latency for 607 of 720 rows (84%). The 16% that stay NULL are the generator's deliberate 15% null rate on the incident feed.
 
 The numbers come from the synthetic generator with a fixed seed, so they match on every run.
 
