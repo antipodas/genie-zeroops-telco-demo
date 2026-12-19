@@ -277,3 +277,7 @@ Run the unit tests locally with `python3 -m pytest tests -q` (or `python3 tests/
 
 Product claims are cited in the docs. The primary source is the Databricks blog post
 [Introducing Genie ZeroOps](https://www.databricks.com/blog/introducing-genie-zeroops).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE). Copyright 2026 Pedro Algaba.
