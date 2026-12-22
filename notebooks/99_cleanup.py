@@ -8,12 +8,13 @@
 # MAGIC is touched, and the catalog itself is never dropped.
 # MAGIC
 # MAGIC This drop is permanent (tables, the landing volume and the event log go with it).
-# MAGIC The pipeline and job are removed separately with `./run.sh destroy`
-# MAGIC (`databricks bundle destroy`).
+# MAGIC The pipeline, the job and the bundle folder are NOT touched here. Remove them with
+# MAGIC `scripts/teardown.sh <profile>` (or `./run.sh destroy`), which also drops the schema,
+# MAGIC checks that nothing is left, and lists anything that still bills.
 
 # COMMAND ----------
 
-dbutils.widgets.text("catalog", "main")
+dbutils.widgets.text("catalog", "zeroops_demo")
 dbutils.widgets.text("schema", "zeroops_demo")
 dbutils.widgets.dropdown("confirm", "no", ["no", "yes"])
 
@@ -49,4 +50,4 @@ if DEMO_MARKER not in comment:
 
 print(f"Dropping demo schema {full_schema} (CASCADE) ...")
 spark.sql(f"DROP SCHEMA {full_schema} CASCADE")
-print(f"Dropped {full_schema}. To remove the pipeline and job, run: ./run.sh destroy")
+print(f"Dropped {full_schema}. To remove the pipeline, the job and the bundle folder, run: scripts/teardown.sh <profile>")

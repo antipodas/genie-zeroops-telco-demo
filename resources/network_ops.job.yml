@@ -4,6 +4,9 @@ resources:
   jobs:
     network_ops_job:
       name: zeroops_demo_network_ops_job
+      # Cost guards: one run at a time, and a hard stop for a stuck run (a healthy run takes ~3 min).
+      max_concurrent_runs: 1
+      timeout_seconds: 1800
       # Serverless job compute (no cluster block => serverless).
       parameters:
         - name: catalog

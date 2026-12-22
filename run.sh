@@ -27,8 +27,10 @@ case "${1:-}" in
       || echo "Job failed as expected (validate_kpi gate). See the run output above."
     ;;
   destroy)
-    echo "Drop the demo schema first if you have not already: run notebooks/99_cleanup.py with confirm=yes."
-    databricks bundle destroy -t "$TARGET" --profile "$PROFILE" --auto-approve
+    # Same as scripts/teardown.sh: asks you to type DELETE, removes the job, the pipeline, the
+    # demo tables, the landing volume, the schema and the bundle folder, then re-checks.
+    # Run scripts/teardown.sh "$PROFILE" --dry-run first to see what is still there.
+    exec scripts/teardown.sh "$PROFILE" "$TARGET"
     ;;
   *)
     echo "Usage: $0 {deploy|healthy|incident|recover|destroy}"; exit 1;;

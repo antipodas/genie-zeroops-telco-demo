@@ -7,6 +7,9 @@ recover) works with Unity Catalog, Lakeflow pipelines and jobs.
 **Viewo Telecom is fictional and every dataset is synthetic.** The scenario uses that
 fictional operator, and the demo does not reflect any real network, subscriber or operator system.
 
+> New to Databricks, or to network operations centers? Read the plain-English
+> [walkthrough for beginners](docs/WALKTHROUGH_FOR_BEGINNERS.md) first. It explains each screen and each number.
+
 > **About ZeroOps.** Genie ZeroOps is a Databricks capability for operating data and AI
 > workloads in production, and at the time of writing it is in Private Preview. This demo
 > does not call the product. It builds the assets ZeroOps works with (jobs, pipelines, Unity
@@ -40,8 +43,36 @@ and recovers the pipeline, with a human approval step in the loop.
 | A CLI profile for your workspace | Created in step 4.1. `databricks auth profiles` must show it as valid. |
 | Serverless compute | Serverless jobs and Lakeflow pipelines must be enabled in the workspace. No cluster sizing is needed. |
 | Unity Catalog | A dedicated catalog (for example `zeroops_demo`) where you can `CREATE SCHEMA` and `CREATE VOLUME`. The default is `zeroops_demo`. Set another with `BUNDLE_VAR_catalog`. The demo does not write to `main`. |
-| Permissions | Create jobs and pipelines, and read the job and pipeline you deploy. |
+| Permissions | Create jobs, pipelines and schemas, as listed in [Before you deploy](#before-you-deploy-permissions-and-cost). |
 | Optional | A SQL warehouse, only if you want to run `sql/kpi_dashboard_queries.sql` in the SQL editor. The job itself does not use one. System-table lineage (`system.access.table_lineage`) is optional, see troubleshooting. |
+
+## Before you deploy: permissions and cost
+
+**Permissions.** Deploy as a user with these rights on the workspace your CLI profile points to.
+
+| Needed for | Permission | Why |
+|---|---|---|
+| Catalog | `USE CATALOG` and `CREATE SCHEMA` on the catalog (default `zeroops_demo`) | The bundle creates the schema `<catalog>.zeroops_demo` inside it. The catalog must already exist. The bundle never creates or drops it. |
+| Landing files | `CREATE VOLUME` on the schema (you own the schema you create) | The landing volume holds the JSON reports. |
+| Pipeline and job | Permission to create Lakeflow pipelines and jobs, with serverless compute enabled | Both run on serverless compute. No cluster and no SQL warehouse are used. |
+| Bundle files | Write access to your home folder (`~/.bundle/...`) | `bundle deploy` copies the notebooks and source files there. |
+| RCA lineage (optional) | Read on `system.access.table_lineage` | Only `20_zeroops_fallback_rca` reads it, and it continues without access. |
+| Teardown | Ownership of what you deployed (schema, job, pipeline) | `scripts/teardown.sh` deletes objects as you. |
+
+The bundle itself requests no admin rights. It does grant `CAN_VIEW` on the job and the pipeline to the
+`users` group, so every workspace user can see them (not run or edit them). Change `resources/*.yml` if that is too broad.
+
+**Cost.** The demo bills only while it runs.
+
+- A healthy run is about 2.5 minutes of serverless compute (job plus pipeline). The incident run and the RCA
+  notebook add a few minutes more. Section 7 has the observed numbers.
+- Nothing bills while idle. The pipeline is triggered (`continuous: false`), the job has no schedule and no trigger,
+  and the demo creates no SQL warehouse, Genie space, dashboard, alert or model endpoint.
+- The only idle cost is storage: a few megabytes in the schema and the landing volume, until you clean up.
+- Guards in the bundle: `max_concurrent_runs: 1` (runs never overlap) and `timeout_seconds: 1800` (a stuck run stops
+  after 30 minutes).
+- Because nothing bills while idle, a forgotten deployment costs only storage. If you still want a safety net
+  (for example, a run you started and forgot), create a budget with an email alert in the Databricks account console.
 
 ## 3. Architecture
 
@@ -214,27 +245,41 @@ by the job's `job_id` or the pipeline's `dlt_pipeline_id`. Billing rows can lag 
 
 ## 8. Clean up
 
-Clean up in this order. The cleanup notebook drops the schema, and it refuses to drop any schema
-that this demo did not create (the schema must carry the marker comment that `00_setup_and_load`
-sets).
-
-1. Open `notebooks/99_cleanup.py` in the deployed bundle (same path as step 3, with `99_cleanup`)
-   and set `catalog` and `schema` to the values you used. Set `confirm` to `yes` and run it. This
-   **permanently** drops the schema, including its tables, the landing volume and the event log.
-   The catalog itself is never dropped.
-2. Remove the pipeline, the job and the deployed bundle files:
+Check first, then remove. Neither command needs a SQL warehouse.
 
 ```bash
-./run.sh destroy
+scripts/teardown.sh <your-profile> --dry-run    # read-only: lists what is left and what bills
+scripts/teardown.sh <your-profile>              # lists, asks you to type DELETE, deletes, re-checks
 ```
 
-`./run.sh destroy` uses `databricks bundle destroy --auto-approve`. It removes only the
-resources declared in this bundle.
+`--dry-run` changes nothing. It exits 0 when nothing bills now or while idle, and 2 when something does.
+`--yes` skips the prompt (for scripts). `--stop-only` cancels active runs and pauses schedules but deletes nothing.
+`./run.sh destroy` runs the same deletion.
+
+The deletion removes, in this order:
+
+1. Active runs and pipeline updates of this bundle (only if they are running).
+2. `databricks bundle destroy`: the job, the pipeline and the bundle files folder.
+3. Anything of the job or the pipeline that `bundle destroy` left behind.
+4. Every table in `<catalog>.zeroops_demo`: the bronze, silver and gold tables, the pipeline event log, and the
+   RCA sandbox copy if it was left behind.
+5. The landing volume and its JSON files.
+6. The schema, only if it carries the demo marker comment that `00_setup_and_load` sets.
+
+It then re-checks and reports anything still there. It keeps the catalog (you created it) and everything else in the
+workspace. It never deletes a schema that another deployment of the demo still uses.
+
+**What bills while idle:** nothing from the demo as deployed. Storage (a few megabytes) stays until the schema is
+deleted. A pipeline update or a job run bills only while it runs, and `--stop-only` stops both.
+
+`notebooks/99_cleanup.py` also drops the schema, from the UI, with the same marker check. It does not remove the job,
+the pipeline or the bundle folder, so use the script for a complete cleanup.
 
 ## 9. Repository layout
 
 ```
 run.sh                                 wrapper: deploy | healthy | incident | recover | destroy
+scripts/teardown.sh                    dry-run check, stop, and full teardown (profile first)
 databricks.yml                         bundle definition (target: zeroops_demo, no workspace host)
 resources/*.yml                        pipeline and job definitions (job has no schedule)
 src/generate_synthetic_telemetry.py    deterministic synthetic data generator
@@ -245,6 +290,7 @@ notebooks/20_zeroops_fallback_rca.py   RCA walkthrough (simulation of the docume
 notebooks/99_cleanup.py                scoped cleanup (drops only the marked demo schema)
 sql/kpi_dashboard_queries.sql          NOC dashboard queries (replace :catalog and :schema)
 tests/test_generator.py                unit tests (deterministic output, incident shape)
+docs/WALKTHROUGH_FOR_BEGINNERS.md     plain-English walkthrough, glossary and clean up
 docs/                                  technical explanation and known limitations
 ```
 
@@ -266,7 +312,8 @@ Run the unit tests locally with `python3 -m pytest tests -q` (or `python3 tests/
 | The lineage system table is empty | Lineage can lag by a few minutes after the first run. Re-run the RCA notebook later, or use the Lineage tab in Catalog Explorer. |
 | `Refusing to drop ...: it does not carry the demo marker comment` | The schema was not created by this demo, so the cleanup notebook leaves it alone. Drop it yourself if you are sure it is yours. |
 | The queries in `sql/kpi_dashboard_queries.sql` fail | Replace `:catalog` and `:schema` with your catalog and `zeroops_demo` before running them. |
-| `bundle destroy` reports a missing resource | The pipeline or job was already removed. Run `./run.sh destroy` again or delete the workspace folder `~/.bundle/zeroops_demo/zeroops_demo` by hand. |
+| `bundle destroy` reports a missing resource | The pipeline or job was already removed. `scripts/teardown.sh` treats this as success. Run `scripts/teardown.sh <profile> --dry-run` to confirm nothing is left. |
+| `scripts/teardown.sh` refuses: `DATABRICKS_HOST or DATABRICKS_TOKEN is set` | Those variables can override the profile and point the script at another workspace. Unset them and run again. |
 
 ## 11. More detail
 
